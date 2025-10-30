@@ -1,0 +1,371 @@
+# Manipula-o-do-DOM
+Eventos, armazenamento local e integração com frameworks , criando funcionalidades que simulem uma aplicação real.
+meu-projeto-spa/
+├─ index.html
+├─ README.md
+├─ css/
+│  └─ style.css
+├─ js/
+│  ├─ main.js         // entrypoint (importa app)
+│  ├─ app.js          // orquestrador da SPA
+│  ├─ router.js       // roteador hash-based
+│  ├─ templates.js    // sistema de templates simples
+│  ├─ validators.js   // regras de validação / consistência
+│  └─ storage.js      // abstração sobre localStorage
+├─ images/
+│  └─ (opcionais)
+└─ assets/
+   └─ (opcionais)
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SPA - Projeto JS Avançado</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="header">
+    <h1>Projeto SPA - JavaScript Avançado</h1>
+    <nav>
+      <a href="#/" data-link>Início</a>
+      <a href="#/form" data-link>Formulário</a>
+      <a href="#/sobre" data-link>Sobre</a>
+    </nav>
+  </header>
+
+  <main id="app"><!-- Conteúdo da SPA será injetado aqui --></main>
+
+  <footer class="footer">
+    <small>Entrega 3 — SPA & Validação de Formulários</small>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
+:root{
+  --bg: #f5f7fb;
+  --card: #fff;
+  --accent: #2b7cff;
+  --danger: #d9534f;
+  --muted: #666;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family: Inter, system-ui, Arial, sans-serif;
+  background:var(--bg);
+  color:#222;
+  line-height:1.4;
+}
+.header{background:var(--card);padding:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;box-shadow:0 2px 6px rgba(0,0,0,0.05)}
+.header nav a{margin-left:0.5rem;text-decoration:none;color:var(--accent)}
+main{padding:1.25rem;max-width:900px;margin:1rem auto}
+.card{background:var(--card);padding:1rem;border-radius:8px;box-shadow:0 6px 18px rgba(15,15,15,0.03)}
+.form-row{display:flex;flex-direction:column;margin-bottom:0.75rem}
+label{font-weight:600;margin-bottom:0.25rem}
+input,textarea,select{padding:0.6rem;border:1px solid #e6e9ee;border-radius:6px;font-size:1rem}
+button{padding:0.6rem 0.9rem;border-radius:6px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+small.muted{color:var(--muted)}
+.error{color:var(--danger);font-size:0.9rem;margin-top:0.25rem}
+.success{color:green}
+.footer{text-align:center;padding:1rem;color:var(--muted)}
+@media(min-width:700px){
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+}
+import { initApp } from './app.js';
+
+document.addEventListener('DOMContentLoaded', () => {
+  initApp();
+});
+import { Router } from './router.js';
+import { templates } from './templates.js';
+import { validateForm, validateConsistency } from './validators.js';
+import { storage } from './storage.js';
+
+const root = document.getElementById('app');
+
+function mountHome() {
+  root.innerHTML = templates.home();
+}
+
+function mountSobre() {
+  root.innerHTML = templates.sobre();
+}
+
+function mountForm() {
+  root.innerHTML = templates.form();
+
+  const form = document.querySelector('#contactForm');
+  const messageBox = document.querySelector('#formMessage');
+
+  // carregar dados salvos (se houver)
+  const saved = storage.get('formData');
+  if (saved) {
+    Object.entries(saved).forEach(([k,v])=>{
+      const el = form.querySelector(`[name="${k}"]`);
+      if (el) el.value = v;
+    });
+  }
+
+  form.addEventListener('input', (ev) => {
+    // validação ao digitar (por campo)
+    const field = ev.target;
+    const error = validateForm(field.name, field.value, form);
+    const errEl = form.querySelector(`#err_${field.name}`);
+    if (error) {
+      errEl.textContent = error;
+      field.setAttribute('aria-invalid', 'true');
+    } else {
+      errEl.textContent = '';
+      field.removeAttribute('aria-invalid');
+    }
+
+    // salvar parcialmente
+    const data = Object.fromEntries(new FormData(form));
+    storage.set('formData', data);
+  });
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    messageBox.textContent = '';
+    const data = Object.fromEntries(new FormData(form));
+
+    // valida todos os campos
+    const fieldErrors = {};
+    for (const [k,v] of Object.entries(data)) {
+      const err = validateForm(k, v, form);
+      if (err) fieldErrors[k] = err;
+    }
+
+    // validações de consistência entre campos (ex.: senha x confirmar; datas)
+    const consistencyError = validateConsistency(data);
+    if (Object.keys(fieldErrors).length > 0) {
+      // mostra erros
+      Object.entries(fieldErrors).forEach(([k, msg])=>{
+        const errEl = form.querySelector(`#err_${k}`);
+        if (errEl) errEl.textContent = msg;
+      });
+      messageBox.innerHTML = `<div class="error">Corrija os campos destacados.</div>`;
+      return;
+    } else if (consistencyError) {
+      messageBox.innerHTML = `<div class="error">${consistencyError}</div>`;
+      return;
+    }
+
+    // se ok, "salva" e mostra sucesso
+    storage.set('formSubmission', { data, at: new Date().toISOString() });
+    storage.remove('formData'); // limpa rascunho
+    form.reset();
+    messageBox.innerHTML = `<div class="success">Formulário enviado com sucesso!</div>`;
+  });
+}
+
+export function initApp() {
+  const router = new Router({
+    routes: {
+      '/': mountHome,
+      '/form': mountForm,
+      '/sobre': mountSobre,
+    },
+    rootSelector: '#app'
+  });
+
+  router.init();
+}
+export class Router {
+  constructor({ routes = {}, rootSelector = '#app' } = {}) {
+    this.routes = routes;
+    this.rootSelector = rootSelector;
+    this.handleHash = this.handleHash.bind(this);
+  }
+
+  getFragment() {
+    const hash = location.hash || '#/';
+    // remove leading '#'
+    return hash.slice(1).replace(/\/+$/, '') || '/';
+  }
+
+  handleHash() {
+    const fragment = this.getFragment();
+    const routeFn = this.routes[fragment] || this.routes['/'] || (() => {
+      document.querySelector(this.rootSelector).innerHTML = '<div class="card">Página não encontrada</div>';
+    });
+    routeFn();
+  }
+
+  init() {
+    window.addEventListener('hashchange', this.handleHash);
+    // invoca na carga inicial
+    this.handleHash();
+  }
+}
+export const templates = (function(){
+  function home(){
+    return `
+      <section class="card">
+        <h2>Bem-vindo</h2>
+        <p>Esta é a SPA de exemplo que demonstra: roteamento, templates JS, validação e armazenamento local.</p>
+        <p class="muted">Use o menu para navegar.</p>
+      </section>
+    `;
+  }
+
+  function sobre(){
+    return `
+      <section class="card">
+        <h2>Sobre</h2>
+        <p>Projeto para a entrega 3 — JavaScript avançado.</p>
+      </section>
+    `;
+  }
+
+  function form(){
+    return `
+      <section class="card">
+        <h2>Formulário de Cadastro</h2>
+        <form id="contactForm" novalidate>
+          <div class="form-grid">
+            <div class="form-row">
+              <label for="name">Nome *</label>
+              <input id="name" name="name" type="text" required />
+              <div id="err_name" class="error"></div>
+            </div>
+
+            <div class="form-row">
+              <label for="email">Email *</label>
+              <input id="email" name="email" type="email" required />
+              <div id="err_email" class="error"></div>
+            </div>
+
+            <div class="form-row">
+              <label for="password">Senha *</label>
+              <input id="password" name="password" type="password" required minlength="6" />
+              <div id="err_password" class="error"></div>
+            </div>
+
+            <div class="form-row">
+              <label for="confirm">Confirmar Senha *</label>
+              <input id="confirm" name="confirm" type="password" required minlength="6" />
+              <div id="err_confirm" class="error"></div>
+            </div>
+
+            <div class="form-row">
+              <label for="birth">Data de Nascimento</label>
+              <input id="birth" name="birth" type="date" />
+              <div id="err_birth" class="error"></div>
+            </div>
+
+            <div class="form-row">
+              <label for="bio">Biografia (opcional)</label>
+              <textarea id="bio" name="bio" rows="4"></textarea>
+              <div id="err_bio" class="error"></div>
+            </div>
+          </div>
+
+          <div style="margin-top:1rem;">
+            <button type="submit">Enviar</button>
+            <small class="muted">Campos com * são obrigatórios</small>
+          </div>
+
+          <div id="formMessage" style="margin-top:0.75rem"></div>
+        </form>
+      </section>
+    `;
+  }
+
+  return { home, sobre, form };
+})();
+// Regras centralizadas de validação
+export function validateForm(name, value, form = null) {
+  // trim strings
+  const v = typeof value === 'string' ? value.trim() : value;
+
+  switch(name) {
+    case 'name':
+      if(!v) return 'Nome é obrigatório.';
+      if (v.length < 2) return 'Informe pelo menos 2 caracteres.';
+      return '';
+    case 'email':
+      if(!v) return 'Email é obrigatório.';
+      // simples regex
+      const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!re.test(v)) return 'Formato de email inválido.';
+      return '';
+    case 'password':
+      if(!v) return 'Senha é obrigatória.';
+      if (v.length < 6) return 'Senha deve ter ao menos 6 caracteres.';
+      return '';
+    case 'confirm':
+      if(!v) return 'Confirmação de senha é obrigatória.';
+      return '';
+    case 'birth':
+      if(!v) return ''; // opcional
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return 'Data inválida.';
+      if (d > new Date()) return 'Data de nascimento não pode ser no futuro.';
+      return '';
+    case 'bio':
+      if (v && v.length > 1000) return 'Biografia muito longa.';
+      return '';
+    default:
+      return '';
+  }
+}
+
+// validações que dependem de múltiplos campos
+export function validateConsistency(formObj) {
+  // exemplo: password e confirm iguais
+  if (formObj.password !== formObj.confirm) {
+    return 'Senha e confirmação não coincidem.';
+  }
+  // se a data for muito recente => idade mínima (ex: 13 anos)
+  if (formObj.birth) {
+    const birth = new Date(formObj.birth);
+    const now = new Date();
+    const age = now.getFullYear() - birth.getFullYear() - (now.getMonth() < birth.getMonth() || (now.getMonth() === birth.getMonth() && now.getDate() < birth.getDate()) ? 1 : 0);
+    if (age < 13) return 'É necessário ter ao menos 13 anos.';
+  }
+
+  return '';
+}
+export const storage = {
+  set(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch(e) {
+      console.warn('Falha ao salvar no storage', e);
+    }
+  },
+  get(key) {
+    try {
+      const v = localStorage.getItem(key);
+      return v ? JSON.parse(v) : null;
+    } catch(e) {
+      console.warn('Falha ao ler storage', e);
+      return null;
+    }
+  },
+  remove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch(e) { /* ignore */ }
+  }
+};
+
+---
+
+# Observações finais e checklist (máxima atenção)
+- Verifique se o repositório **está público** — sua nota depende disso.  
+- Não deixe arquivos `.env` ou secrets no repo.  
+- Garanta que a `index.html` referencia `js/main.js` com `type="module"`, como acima.  
+- A validação contém exemplos de **consistência** (senha x confirmar, idade mínima, formato de email). Se sua tarefa pede outras consistências (ex.: checar CNPJ/CPF, intervalo de datas entre início/fim), posso adicionar essas regras imediatamente.
+
+---
+
+Quer que eu:
+- (A) gere um ZIP contendo todos esses arquivos prontos para upload no GitHub, ou  
+- (B) eu já escreva um `commit` + instruções passo-a-passo para você enviar ao GitHub (com comandos `git`)?
+
+Diga qual opção prefere e eu executo **agora** (vou te enviar o ZIP / instruções no próximo bloco).
